@@ -1,0 +1,14 @@
+services:
+  github-notion-sync:
+    build: .
+    restart: unless-stopped
+    environment:
+      NOTION_TOKEN: ${NOTION_TOKEN:?required}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_TOKENS_JSON: ${GITHUB_TOKENS_JSON:-}
+      GITHUB_REPOSITORIES: ${GITHUB_REPOSITORIES:?required}
+      NOTION_DATA_SOURCE_ID: ${NOTION_DATA_SOURCE_ID:?required}
+      SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-900}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

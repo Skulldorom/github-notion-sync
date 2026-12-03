@@ -1,0 +1,17 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: python3 -m unittest -v
+      - name: Build container
+        run: docker build -t github-notion-sync:ci .
+      - name: Container CLI smoke
+        run: docker run --rm github-notion-sync:ci python /app/sync.py --help
