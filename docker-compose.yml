@@ -1,6 +1,7 @@
 services:
   github-notion-sync:
     image: ghcr.io/skulldorom/github-notion-sync:${IMAGE_TAG:-latest}
+    container_name: github-notion-sync
     restart: unless-stopped
     environment:
       NOTION_TOKEN: ${NOTION_TOKEN:?required}
