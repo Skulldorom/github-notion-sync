@@ -1,4 +1,4 @@
-import json, os, time, logging, urllib.request, urllib.error, urllib.parse, re, uuid
+import json, os, time, logging, datetime, urllib.request, urllib.error, urllib.parse, re, uuid
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 LOG = logging.getLogger('sync')
@@ -50,11 +50,13 @@ def github(repo, path, params=None):
     return request('GET',url,token)
 
 def rows():
-    result={}; cursor=None; seen=set()
+    result={}; cursor=None; seen=set(); page_number=0
     while True:
         body={'page_size':100}
         if cursor: body['start_cursor']=cursor
         data=notion('POST',f'data_sources/{source_id()}/query',body)
+        page_number+=1
+        LOG.info('Notion query page=%d rows=%d',page_number,len(data['results']))
         for page in data['results']:
             url=page['properties']['GitHub link']['url']
             if not url: continue
@@ -95,14 +97,24 @@ def open_issues(repo):
         page+=1
 
 def cycle(dry=False):
-    existing=rows(); configured=[r.strip() for r in os.environ['GITHUB_REPOSITORIES'].split(',') if r.strip()]
+    started=time.monotonic()
+    LOG.info('Sync cycle started dry_run=%s',dry)
+    configured=[r.strip() for r in os.environ['GITHUB_REPOSITORIES'].split(',') if r.strip()]
     if not configured: raise RuntimeError('Empty repository allowlist')
     if any(not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',r) for r in configured):
         raise RuntimeError('Invalid repository name')
-    created=updated=0; failures=0
-    for repo in dict.fromkeys(configured):
+    configured=list(dict.fromkeys(configured))
+    LOG.info('Configured repositories=%d; querying Notion data source',len(configured))
+    existing=rows()
+    LOG.info('Notion connection verified; tracked issues=%d',len(existing))
+    created=updated=unchanged=0; failures=0
+    for index,repo in enumerate(configured,1):
+        before=(created,updated,unchanged)
+        repo_started=time.monotonic()
+        LOG.info('Repository %d/%d %s: fetching open issues',index,len(configured),repo)
         try:
             current={i['html_url'].lower():i for i in open_issues(repo)}
+            LOG.info('%s: fetched open issues=%d; checking tracked issues',repo,len(current))
             prefix=f'https://github.com/{repo}/issues/'.lower()
             for key,page in existing.items():
                 if key.startswith(prefix) and key not in current:
@@ -111,30 +123,42 @@ def cycle(dry=False):
                     if normalized(page['properties']['GitHub status'])=='Closed': continue
                     issue=github(repo,'issues/'+number)
                     if 'pull_request' not in issue and issue['html_url'].lower()==key: current[key]=issue
-            for key,issue in current.items():
+            LOG.info('%s: reconciling issues=%d',repo,len(current))
+            for position,(key,issue) in enumerate(current.items(),1):
+                if position%25==0: LOG.info('%s: processing %d/%d',repo,position,len(current))
                 desired=properties(issue,repo)
                 if key in existing:
                     delta=changes(existing[key],desired)
                     if delta:
                         if not dry: notion('PATCH','pages/'+existing[key]['id'],{'properties':delta})
                         updated+=1
+                    else:
+                        unchanged+=1
                 elif issue['state']=='open':
                     if not dry:
                         page=notion('POST','pages',{'parent':{'type':'data_source_id','data_source_id':source_id()},'properties':{**desired,'Planning status':{'select':{'name':'Backlog'}},'Work next':{'checkbox':False}}})
                         existing[key]=page
                     created+=1
+            LOG.info('%s: complete created=%d updated=%d unchanged=%d duration=%.1fs',repo,created-before[0],updated-before[1],unchanged-before[2],time.monotonic()-repo_started)
         except Exception as exc:
             failures+=1; LOG.error('%s: %s',repo,type(exc).__name__+' '+str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__)
-    LOG.info('dry_run=%s created=%d updated=%d failed_repositories=%d',dry,created,updated,failures)
+    LOG.info('Sync cycle complete dry_run=%s created=%d updated=%d unchanged=%d failed_repositories=%d duration=%.1fs',dry,created,updated,unchanged,failures,time.monotonic()-started)
     return failures==0
 
 if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser(); parser.add_argument('--once',action='store_true'); parser.add_argument('--dry-run',action='store_true'); args=parser.parse_args()
-    interval=int(os.getenv('SYNC_INTERVAL_SECONDS','900'))
+    LOG.info('GitHub Notion sync starting dry_run=%s once=%s',args.dry_run,args.once)
+    try:
+        interval=int(os.getenv('SYNC_INTERVAL_SECONDS','900'))
+    except ValueError:
+        raise SystemExit('SYNC_INTERVAL_SECONDS must be an integer') from None
     if interval<60: raise SystemExit('Minimum interval is 60 seconds')
+    LOG.info('Sync interval=%ds; first cycle starts immediately',interval)
     while True:
         try: ok=cycle(args.dry_run)
         except Exception as exc: LOG.error('Cycle failed: %s',str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__); ok=False
         if args.once or args.dry_run: raise SystemExit(0 if ok else 1)
+        next_sync=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=interval)
+        LOG.info('Next sync in %ds at %s',interval,next_sync.isoformat(timespec='seconds'))
         time.sleep(interval)

@@ -36,6 +36,13 @@ class Tests(unittest.TestCase):
         with patch.dict(sync.os.environ,{'GITHUB_REPOSITORIES':'o/r'}), patch.object(sync,'rows',return_value={}), patch.object(sync,'github',side_effect=RuntimeError('HTTP 403')), patch.object(sync,'notion') as notion:
             self.assertFalse(sync.cycle())
             notion.assert_not_called()
+    def test_progress_logs(self):
+        with patch.dict(sync.os.environ,{'GITHUB_REPOSITORIES':'o/r','NOTION_TOKEN':'secret-test-token'}), patch.object(sync,'rows',return_value={}), patch.object(sync,'open_issues',return_value=iter([])), self.assertLogs('sync',level='INFO') as logs:
+            self.assertTrue(sync.cycle())
+        output=' '.join(logs.output)
+        for message in ['Sync cycle started','Notion connection verified','Repository 1/1','Sync cycle complete','unchanged=0','duration=']:
+            self.assertIn(message,output)
+        self.assertNotIn('secret-test-token',output)
     def test_dry_run_no_writes(self):
         issue={'title':'A','number':1,'html_url':'https://github.com/o/r/issues/1','state':'open','labels':[],'updated_at':'2026-12-03T10:00:00Z'}
         with patch.dict(sync.os.environ,{'GITHUB_REPOSITORIES':'o/r'}), patch.object(sync,'rows',return_value={}), patch.object(sync,'open_issues',return_value=iter([issue])), patch.object(sync,'notion') as notion:
