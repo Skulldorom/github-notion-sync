@@ -1,17 +1,61 @@
-name: CI
+name: CI and container publish
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Unit tests
         run: python3 -m unittest -v
       - name: Build container
         run: docker build -t github-notion-sync:ci .
       - name: Container CLI smoke
-        run: docker run --rm github-notion-sync:ci python /app/sync.py --help
+        run: docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges github-notion-sync:ci python /app/sync.py --help
+      - name: Verify Compose configuration
+        run: |
+          NOTION_TOKEN=test NOTION_DATA_SOURCE_ID=00000000-0000-4000-8000-000000000001 GITHUB_REPOSITORIES=example-owner/example-repo docker compose config --quiet
+  publish:
+    needs: tests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure Buildx
+        run: docker buildx create --use --driver docker-container
+      - name: Publish image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          # The Dockerfile has no RUN steps: both platform images are assembled
+          # without executing foreign-architecture binaries.
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image:sha-$GITHUB_SHA" \
+            --tag "$image:latest" .
+          docker buildx imagetools inspect "$image:sha-$GITHUB_SHA"

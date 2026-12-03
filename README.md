@@ -1,5 +1,7 @@
 # GitHub → Notion sync
 
+[![CI and container publish](https://github.com/Skulldorom/github-notion-sync/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Skulldorom/github-notion-sync/actions/workflows/ci.yml)
+
 Lightweight one-way issue synchronization. GitHub is read-only; Notion personal planning fields and manual board ordering are preserved. No ports, AI, database or subscription required. Run exactly one replica.
 
 ## Credentials
@@ -31,15 +33,19 @@ The last four properties are personal fields. Only new entries receive initial W
 
 ## Docker / Portainer
 
-For initial testing on the Docker host, clone the repository (if private, use your own read-only repository credentials). Set environment variables in .env (chmod 600).
+The CI workflow tests and smoke-builds on native AMD64 and ARM64 GitHub runners. On successful main-branch runs it publishes a multi-platform image to GitHub Container Registry. Use `latest` for routine updates or `sha-<full commit SHA>` to pin a build. The GHCR package owner may need to set its visibility to Public after the first publish to allow anonymous pulls.
 
-    docker compose build
+Clone this repository or copy compose.yaml into Portainer as a new stack. Set the environment variables from .env.example in your stack (or a local .env with chmod 600). Do not commit actual values. No local Docker build is required.
+
+For CLI testing with a local .env:
+
+    docker compose pull
     docker compose run --rm github-notion-sync python /app/sync.py --dry-run
     docker compose run --rm github-notion-sync python /app/sync.py --once
 
-Verify Notion after the one-shot sync. In Portainer, go to Stacks > Add stack > Git repository, enable authentication only if the repository is private, use the HTTPS repository URL, reference refs/heads/main and compose.yaml. Enter stack environment variables from .env.example with actual secrets. Deploy one replica only, and do not run another copy from the terminal concurrently. The private Git repository credential needs Contents read access, distinct from the issue-reading credentials.
+Verify the Notion records and then start the single long-running replica with `docker compose up -d`, or deploy the stack in Portainer instead. Do not deploy both ways. Pull a new image and recreate the container to upgrade. The IMAGE_TAG variable optionally selects a specific SHA tag.
 
-Alternatively use docker compose up -d on the host. Do not deploy both ways.
+For local development only, build with `docker build -t github-notion-sync:local .`.
 
 ## Behavior and limitations
 
