@@ -72,10 +72,27 @@ def text_prop(value, kind='rich_text'):
     value=str(value or '')
     return {kind:[{'text':{'content':value[i:i+2000]}} for i in range(0,len(value),2000)]}
 
-def properties(issue, repo):
-    return {'Issue':text_prop(issue['title'],'title'),'Repository':text_prop(repo),'Issue number':{'number':issue['number']},'GitHub link':{'url':issue['html_url']},'GitHub status':{'select':{'name':{'open':'Open','closed':'Closed'}[issue['state']]}},'Labels':text_prop(', '.join(l['name'] for l in issue['labels'])),'GitHub updated':{'date':{'start':issue['updated_at']}}}
+def label_property(labels, kind):
+    names = sorted({label['name'] for label in labels})
+    if kind == 'rich_text':
+        return text_prop(', '.join(names))
+    if kind == 'multi_select':
+        # Notion option names cannot contain commas. Escape percent first.
+        return {'multi_select': [{'name': name.replace('%', '%25').replace(',', '%2C')} for name in names]}
+    raise RuntimeError('Labels must be rich_text or multi_select')
+
+def label_kind():
+    schema = notion('GET', f'data_sources/{source_id()}')
+    kind = schema.get('properties', {}).get('Labels', {}).get('type')
+    if kind not in ('rich_text', 'multi_select'):
+        raise RuntimeError('Labels must be rich_text or multi_select')
+    return kind
+
+def properties(issue, repo, labels_kind='rich_text'):
+    return {'Issue':text_prop(issue['title'],'title'),'Repository':text_prop(repo),'Issue number':{'number':issue['number']},'GitHub link':{'url':issue['html_url']},'GitHub status':{'select':{'name':{'open':'Open','closed':'Closed'}[issue['state']]}},'Labels':label_property(issue['labels'], labels_kind),'GitHub updated':{'date':{'start':issue['updated_at']}}}
 
 def normalized(p):
+    if 'multi_select' in p: return tuple(sorted(x['name'] for x in p['multi_select']))
     if 'title' in p: return ''.join(x.get('plain_text',x.get('text',{}).get('content','')) for x in p['title'])
     if 'rich_text' in p: return ''.join(x.get('plain_text',x.get('text',{}).get('content','')) for x in p['rich_text'])
     if 'select' in p: return (p['select'] or {}).get('name')
@@ -105,6 +122,7 @@ def cycle(dry=False):
         raise RuntimeError('Invalid repository name')
     configured=list(dict.fromkeys(configured))
     LOG.info('Configured repositories=%d; querying Notion data source',len(configured))
+    labels_kind=label_kind()
     existing=rows()
     LOG.info('Notion connection verified; tracked issues=%d',len(existing))
     created=updated=unchanged=0; failures=0
@@ -126,7 +144,7 @@ def cycle(dry=False):
             LOG.info('%s: reconciling issues=%d',repo,len(current))
             for position,(key,issue) in enumerate(current.items(),1):
                 if position%25==0: LOG.info('%s: processing %d/%d',repo,position,len(current))
-                desired=properties(issue,repo)
+                desired=properties(issue,repo,labels_kind)
                 if key in existing:
                     delta=changes(existing[key],desired)
                     if delta:
