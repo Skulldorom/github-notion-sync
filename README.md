@@ -22,12 +22,14 @@ Create a database with these exact property names and types:
 | Issue number | Number | GitHub issue number |
 | GitHub link | URL | Unique issue URL |
 | GitHub status | Select | Open, Closed |
-| Labels | Text | GitHub labels |
+| Labels | Multi-select (Text also supported) | GitHub labels |
 | GitHub updated | Date | Last updated timestamp |
 | Work next | Checkbox | Personal selection |
 | Planning status | Select | Backlog, In progress, On hold |
 | Personal priority | Select | High, Medium, Low |
 | Personal notes | Text | Personal notes |
+
+For an existing installation, upgrade the container before converting Labels from Text to Multi-select in Notion. Stop the old replica before changing the schema. The sync detects the property type each cycle and repopulates open issues from GitHub, including removed labels. Multi-select names escape `%` as `%25` and commas as `%2C` to avoid invalid Notion option names. Existing closed issues are not refreshed automatically. Test a dry run after conversion, then resume the single replica.
 
 The last four properties are personal fields. Only new entries receive initial Work next and Planning status values. Existing personal fields are not modified. Use an unsorted Notion board filtered by Work next and grouped by Planning status to arrange your queue manually.
 
